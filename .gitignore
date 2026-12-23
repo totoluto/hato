@@ -1,0 +1,9 @@
+/target
+/web/node_modules
+/web/dist/*
+!/web/dist/.gitkeep
+/data
+.env
+*.p8
+docs/*-PLAN.md
+docs/PLAN.md
