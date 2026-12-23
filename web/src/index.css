@@ -1,0 +1,118 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@custom-variant dark (&:is(.dark *));
+
+/* Tokyo Night. Text colours keep >= 4.5:1 on the card/background surfaces; #565f89 is for lines only. */
+:root {
+	--tn-bg: #1a1b26;
+	--tn-bg-dark: #16161e;
+	--tn-card: #1f2335;
+	--tn-raised: #24283b;
+	--tn-border: #292e42;
+	--tn-border-strong: #3b4261;
+	--tn-comment: #565f89;
+	--tn-fg: #c0caf5;
+	--tn-fg-dim: #a9b1d6;
+	--tn-muted: #737aa2;
+	--tn-blue: #7aa2f7;
+	--tn-cyan: #7dcfff;
+	--tn-green: #9ece6a;
+	--tn-yellow: #e0af68;
+	--tn-orange: #ff9e64;
+	--tn-red: #f7768e;
+	--tn-magenta: #bb9af7;
+	--tn-teal: #73daca;
+
+	--radius: 0.5rem;
+	--background: var(--tn-bg);
+	--foreground: var(--tn-fg);
+	--card: var(--tn-card);
+	--card-foreground: var(--tn-fg);
+	--popover: var(--tn-raised);
+	--popover-foreground: var(--tn-fg);
+	--primary: var(--tn-blue);
+	--primary-foreground: #16161e;
+	--secondary: var(--tn-raised);
+	--secondary-foreground: var(--tn-fg);
+	--muted: var(--tn-raised);
+	--muted-foreground: var(--tn-muted);
+	--accent: #2f3549;
+	--accent-foreground: var(--tn-fg);
+	--destructive: var(--tn-red);
+	--destructive-foreground: #16161e;
+	--border: var(--tn-border);
+	--input: var(--tn-border-strong);
+	--ring: var(--tn-blue);
+	--sidebar: var(--tn-bg-dark);
+	--sidebar-foreground: var(--tn-fg-dim);
+	--sidebar-accent: #222436;
+	--sidebar-border: var(--tn-border);
+}
+
+@theme inline {
+	--font-sans: Inter, 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+	--font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	--radius-sm: calc(var(--radius) - 4px);
+	--radius-md: calc(var(--radius) - 2px);
+	--radius-lg: var(--radius);
+	--radius-xl: calc(var(--radius) + 4px);
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-destructive: var(--destructive);
+	--color-destructive-foreground: var(--destructive-foreground);
+	--color-border: var(--border);
+	--color-border-strong: var(--tn-border-strong);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+	--color-sidebar: var(--sidebar);
+	--color-sidebar-foreground: var(--sidebar-foreground);
+	--color-sidebar-accent: var(--sidebar-accent);
+	--color-sidebar-border: var(--sidebar-border);
+	--color-raised: var(--tn-raised);
+	--color-dim: var(--tn-fg-dim);
+	--color-comment: var(--tn-comment);
+	--color-tn-blue: var(--tn-blue);
+	--color-tn-cyan: var(--tn-cyan);
+	--color-tn-green: var(--tn-green);
+	--color-tn-yellow: var(--tn-yellow);
+	--color-tn-orange: var(--tn-orange);
+	--color-tn-red: var(--tn-red);
+	--color-tn-magenta: var(--tn-magenta);
+	--color-tn-teal: var(--tn-teal);
+}
+
+@layer base {
+	* {
+		@apply border-border outline-ring/50;
+	}
+	html {
+		color-scheme: dark;
+	}
+	body {
+		@apply bg-background text-foreground font-sans antialiased text-sm;
+	}
+	:focus-visible {
+		outline: 2px solid var(--tn-blue);
+		outline-offset: 2px;
+	}
+	::selection {
+		background: #33467c;
+	}
+	* {
+		scrollbar-color: var(--tn-border-strong) transparent;
+		scrollbar-width: thin;
+	}
+}

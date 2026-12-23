@@ -150,7 +150,7 @@ impl Harness {
 		let (status, totp, _) = self.call("POST", "/api/setup/totp", Some(json!({"token": token}))).await;
 		assert_eq!(status, StatusCode::OK);
 		let secret = totp["secret"].as_str().unwrap().to_string();
-		assert!(totp["qrSvg"].as_str().unwrap().starts_with("<?xml"));
+		assert!(totp["qr"].as_array().unwrap().len() >= 21, "a QR matrix");
 
 		let (status, _, _) = self
 			.call(

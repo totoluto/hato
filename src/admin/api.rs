@@ -281,7 +281,7 @@ struct ListQuery {
 	status: Option<String>,
 	result: Option<String>,
 	ticket: Option<String>,
-	/// Pagination: rows older than this row id (deliveries) or issue time (tickets).
+	/// Pagination: rows older than this cursor (delivery id, ticket row).
 	before: Option<i64>,
 	limit: Option<i64>,
 }
@@ -295,6 +295,8 @@ impl ListQuery {
 #[derive(Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 struct TicketView {
+	/// Row order, used as the "load more" cursor (issue times can repeat).
+	cursor: i64,
 	id: String,
 	app_id: i64,
 	app_name: String,
@@ -314,7 +316,7 @@ async fn tickets(
 ) -> ApiResult<Json<Vec<TicketView>>> {
 	let now = now();
 	let mut sql = QueryBuilder::<Sqlite>::new(
-		"SELECT ticket.id, ticket.app_id, app.name AS app_name, ticket.environment, ticket.issued_at, ticket.expires_at, ticket.last_used_at, ticket.push_count,
+		"SELECT ticket.rowid AS cursor, ticket.id, ticket.app_id, app.name AS app_name, ticket.environment, ticket.issued_at, ticket.expires_at, ticket.last_used_at, ticket.push_count,
 		   CASE WHEN ticket.status = 'active' AND ticket.expires_at <= ",
 	);
 	sql.push_bind(now)
@@ -335,9 +337,9 @@ async fn tickets(
 		_ => {}
 	}
 	if let Some(before) = query.before {
-		sql.push(" AND ticket.issued_at < ").push_bind(before);
+		sql.push(" AND ticket.rowid < ").push_bind(before);
 	}
-	sql.push(" ORDER BY ticket.issued_at DESC LIMIT ").push_bind(query.limit());
+	sql.push(" ORDER BY ticket.rowid DESC LIMIT ").push_bind(query.limit());
 	Ok(Json(sql.build_query_as::<TicketView>().fetch_all(&state.db).await?))
 }
 
@@ -385,12 +387,15 @@ async fn deliveries(State(state): State<SharedState>, _admin: AdminSession, Quer
 	if let Some(app) = query.app {
 		sql.push(" AND delivery.app_id = ").push_bind(app);
 	}
-	if let Some(result) = query
-		.result
-		.as_deref()
-		.filter(|result| ["sent", "rejected", "unregistered", "failed"].contains(result))
-	{
-		sql.push(" AND delivery.result = ").push_bind(result.to_string());
+	// "failed" covers Apple's refusals too, matching the daily counts.
+	match query.result.as_deref() {
+		Some("failed") => {
+			sql.push(" AND delivery.result IN ('failed', 'rejected')");
+		}
+		Some(result @ ("sent" | "unregistered" | "rejected")) => {
+			sql.push(" AND delivery.result = ").push_bind(result.to_string());
+		}
+		_ => {}
 	}
 	if let Some(ticket) = query.ticket.as_deref().filter(|ticket| !ticket.is_empty()) {
 		sql.push(" AND delivery.ticket_id LIKE ")

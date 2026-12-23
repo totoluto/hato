@@ -1,0 +1,2 @@
+# New releases wait a day before they can be installed (supply-chain safety).
+minimumReleaseAge: 1440

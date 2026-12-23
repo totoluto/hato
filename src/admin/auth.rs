@@ -11,7 +11,7 @@ use axum::{
 	routing::{delete, get, post},
 };
 use axum_extra::extract::cookie::CookieJar;
-use qrcode::{QrCode, render::svg};
+use qrcode::{Color, QrCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -191,9 +191,14 @@ async fn setup_totp(
 	let request = body(request)?;
 	let totp = pending_totp(&state, &state.client_ip(peer, &headers), &request.token)?;
 	let url = totp.to_url().expect("account name is set");
+	// Rows of 0/1 modules: the page draws them as SVG rects, so no markup string reaches the browser.
 	let qr = QrCode::new(url.as_bytes()).expect("an otpauth URL fits into a QR code");
-	let svg = qr.render::<svg::Color>().min_dimensions(200, 200).quiet_zone(true).build();
-	Ok(Json(json!({"secret": totp.secret().to_base32(), "otpauthUrl": url, "qrSvg": svg})))
+	let rows: Vec<String> = qr
+		.to_colors()
+		.chunks(qr.width())
+		.map(|row| row.iter().map(|color| if *color == Color::Dark { '1' } else { '0' }).collect())
+		.collect();
+	Ok(Json(json!({"secret": totp.secret().to_base32(), "otpauthUrl": url, "qr": rows})))
 }
 
 #[derive(Deserialize)]

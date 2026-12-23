@@ -7,6 +7,7 @@ use rust_embed::Embed;
 /// The web interface, built by Vite into `web/dist` and compiled into the binary.
 #[derive(Embed)]
 #[folder = "web/dist"]
+#[allow_missing = true]
 struct Assets;
 
 /// Files by path; every other path gets `index.html` so the React router can handle it.

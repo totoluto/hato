@@ -15,7 +15,7 @@ axum-extra = { version = "0.12", features = ["cookie"] }
 base64 = "0.23"
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto", "use_pem"] }
 mime_guess = "2"
-qrcode = { version = "0.15", default-features = false, features = ["svg"] }
+qrcode = { version = "0.15", default-features = false }
 rand = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "rustls"] }
 rust-embed = "8"
