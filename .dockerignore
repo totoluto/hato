@@ -1,0 +1,7 @@
+target
+web/node_modules
+web/dist
+docs
+.git
+*.p8
+.env

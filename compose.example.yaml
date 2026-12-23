@@ -1,0 +1,28 @@
+# Hato behind Traefik on push.example.com. Copy sample.env to .env and fill it in.
+services:
+  hato:
+    image: ghcr.io/totoluto/hato:latest
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HATO_APNS_KEY_FILE: /run/secrets/apns.p8
+    volumes:
+      - hato-data:/data
+      - ./apns.p8:/run/secrets/apns.p8:ro
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.hato.rule: Host(`push.example.com`)
+      traefik.http.routers.hato.entrypoints: websecure
+      traefik.http.routers.hato.tls.certresolver: letsencrypt
+      traefik.http.services.hato.loadbalancer.server.port: "8080"
+    networks: [proxy]
+    healthcheck:
+      disable: true # distroless has no shell; watch /v1/health from outside (e.g. a Turtle Ops uptime monitor)
+
+volumes:
+  hato-data:
+
+networks:
+  proxy:
+    external: true
