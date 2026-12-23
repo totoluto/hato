@@ -47,12 +47,7 @@ Apple only delivers pushes signed with the key of the app's publisher. A server 
 
 ## How it works
 
-```
-iPhone app ──register (bundle ID, push token)───────▶ Hato ──▶ sealed ticket
-iPhone app ──ticket + content key───────────────────▶ its own server
-Server     ──ticket + encrypted payload─────────────▶ Hato ──Apple key──▶ APNs ──▶ iPhone
-iPhone     ──Notification Service Extension decrypts and shows the real text
-```
+<p align="center"><img src="docs/assets/flow.svg" alt="How Hato relays a push: the app registers and gets a sealed ticket, hands ticket and content key to its server, the server sends the encrypted payload with the ticket to Hato, Hato signs it for APNs, the phone decrypts it." width="920"></p>
 
 Servers and apps implement [docs/CONTRACT.md](docs/CONTRACT.md): endpoints, error codes, the content encryption and a test vector.
 
