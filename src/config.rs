@@ -1,5 +1,8 @@
 use std::{collections::HashMap, net::SocketAddr, path::PathBuf};
 
+/// Written by `hato install`; read by every command, so `sudo -u hato hato reset-admin` needs no extra setup.
+pub const ENV_FILE: &str = "/etc/hato/hato.env";
+
 use anyhow::{Context, Result, bail};
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
 
@@ -68,6 +71,31 @@ impl Config {
 	pub fn is_https(&self) -> bool {
 		self.public_url.starts_with("https://")
 	}
+}
+
+/// Sets `KEY=VALUE` lines from `path` that the environment doesn't set already. A missing file is fine (Docker, development).
+///
+/// Must run before any thread starts: it changes the process environment.
+pub fn load_env_file(path: &str) -> Result<()> {
+	let text = match std::fs::read_to_string(path) {
+		Ok(text) => text,
+		Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+		Err(err) => return Err(err).with_context(|| format!("reading {path}; run Hato as its user, e.g. `sudo -u hato hato ...`")),
+	};
+	for line in text
+		.lines()
+		.map(str::trim)
+		.filter(|line| !line.is_empty() && !line.starts_with('#'))
+	{
+		let Some((key, value)) = line.split_once('=') else {
+			bail!("{path}: expected KEY=VALUE, got {line:?}")
+		};
+		if std::env::var_os(key.trim()).is_none() {
+			// SAFETY: called from `main` before the Tokio runtime or any other thread exists.
+			unsafe { std::env::set_var(key.trim(), value.trim()) };
+		}
+	}
+	Ok(())
 }
 
 /// `"k2:<base64>,k1:<base64>"`: the first key seals new tickets.
