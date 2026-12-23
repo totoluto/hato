@@ -1,0 +1,52 @@
+#cloud-config
+# A fresh Debian 13 VPS for Hato: SSH keys only, a firewall, automatic security updates,
+# Caddy for HTTPS and Vector for shipping logs to Turtle Ops. Paste it as "Cloud config"
+# when you create the server and replace the two values marked CHANGE ME.
+
+users:
+  - name: admin
+    groups: [sudo]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAA... you@laptop # CHANGE ME
+
+package_update: true
+package_upgrade: true
+packages: [caddy, nftables, unattended-upgrades, sqlite3, curl, ca-certificates]
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-hato.conf
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+  - path: /etc/nftables.conf
+    content: |
+      #!/usr/sbin/nft -f
+      flush ruleset
+      table inet filter {
+        chain input {
+          type filter hook input priority 0; policy drop;
+          ct state established,related accept
+          iif lo accept
+          meta l4proto { icmp, ipv6-icmp } accept
+          tcp dport { 22, 80, 443 } accept
+          udp dport 443 accept
+        }
+      }
+  - path: /etc/apt/apt.conf.d/52hato-reboot
+    content: |
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "04:00";
+
+runcmd:
+  - systemctl enable --now nftables
+  - systemctl restart ssh
+  # Vector isn't in Debian: install it from its own apt repository, then configure it
+  # with the agent file from Turtle Ops (Security > Sources).
+  - curl -fsSL https://setup.vector.dev | bash
+  - apt-get install -y vector
+  - usermod -aG systemd-journal vector
+  - [sh, -c, 'cd /tmp && A=hato-$(uname -m)-linux && curl -fsSLO https://github.com/totoluto/hato/releases/latest/download/$A && curl -fsSLO https://github.com/totoluto/hato/releases/latest/download/$A.sha256 && sha256sum -c $A.sha256 && install -m 755 $A /usr/local/bin/hato']
+  - [/usr/local/bin/hato, install, --domain, push.example.com] # CHANGE ME

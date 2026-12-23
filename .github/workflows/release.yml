@@ -1,0 +1,56 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Web interface
+        working-directory: web
+        run: |
+          npm install -g pnpm@12.29.0
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Test and build
+        run: |
+          rustup update stable
+          cargo test --locked
+          cargo build --release --locked
+      - name: Name the binary after its architecture
+        run: |
+          cp target/release/hato hato-${{ matrix.arch }}-linux
+          sha256sum hato-${{ matrix.arch }}-linux > hato-${{ matrix.arch }}-linux.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hato-${{ matrix.arch }}
+          path: hato-${{ matrix.arch }}-linux*
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes hato-*-linux*
+        env:
+          GH_TOKEN: ${{ github.token }}

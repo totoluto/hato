@@ -58,19 +58,42 @@ Servers and apps implement [docs/CONTRACT.md](docs/CONTRACT.md): endpoints, erro
 
 ## Quick start
 
-You need Docker with Compose, a domain for Hato behind a reverse proxy (the example uses Traefik) and an APNs key from your Apple developer account (Certificates, Identifiers & Profiles → Keys).
+You need a small Debian or Ubuntu server with systemd, a DNS record for Hato pointing at it, ports 80 and 443 open, and an APNs key from your Apple developer account (Certificates, Identifiers & Profiles → Keys). For a fresh VPS, [deploy/cloud-init.yaml](deploy/cloud-init.yaml) does all of this, plus SSH hardening, a firewall, automatic security updates and Vector for Turtle Ops.
+
+```bash
+sudo apt install caddy
+A=hato-$(uname -m)-linux; U=https://github.com/totoluto/hato/releases/latest/download/$A
+curl -fsSLO $U && curl -fsSLO $U.sha256 && sha256sum -c $A.sha256 && sudo install -m 755 $A /usr/local/bin/hato
+sudo hato install --domain push.example.com \
+  --apns-key AuthKey_XXXXXXXXXX.p8 --apns-key-id XXXXXXXXXX --apns-team-id YYYYYYYYYY
+```
+
+`hato install` creates the `hato` user, writes `/etc/hato/hato.env` with fresh keys, a hardened systemd unit and the Caddy site (Let's Encrypt included), and starts everything. Run it again any time: it keeps the keys and only updates what you pass.
+
+Open `https://push.example.com/setup` with the one-time token from `journalctl -u hato | grep 'setup token'`, choose a password and scan the authenticator QR code. Then register your first app under **Apps**.
+
+| Task | Command |
+|---|---|
+| Update to the latest release | `sudo hato update` (checks the checksum, rolls back if Hato doesn't come up) |
+| Install a specific release | `sudo hato update v0.2.0` |
+| Lost password or authenticator | `sudo -u hato hato reset-admin && sudo systemctl restart hato` |
+| Logs | `journalctl -u hato -f` |
+
+Back up `/etc/hato/hato.env` (its keys open every ticket) and `/var/lib/hato/hato.db`.
+
+<details>
+<summary>With Docker instead</summary>
 
 ```bash
 git clone https://github.com/totoluto/hato.git && cd hato
 cp sample.env .env            # set the public URL and generate the keys
 cp ~/Downloads/AuthKey_XXXXXXXXXX.p8 apns.p8
-docker compose -f compose.example.yaml up -d --build
-docker compose -f compose.example.yaml logs hato   # prints the one-time setup token
+docker compose -f compose.example.yaml up -d --build   # behind Traefik
+docker compose -f compose.example.yaml logs hato       # prints the one-time setup token
 ```
 
-Open `https://<your domain>/setup`, enter the setup token, choose a password and scan the authenticator QR code. Then register your first app under **Apps**. Every setting is explained in [sample.env](sample.env).
-
-Lost the password or the authenticator? Run `docker compose -f compose.example.yaml exec hato /hato reset-admin`, restart Hato and set it up again.
+Every setting is explained in [sample.env](sample.env).
+</details>
 
 ## Documentation
 
@@ -78,7 +101,10 @@ Lost the password or the authenticator? Run `docker compose -f compose.example.y
 |---|---|
 | [Contract](docs/CONTRACT.md) | API for apps and servers, error codes, content encryption, test vector |
 | [sample.env](sample.env) | Every configuration variable and how to generate the keys |
-| [compose.example.yaml](compose.example.yaml) | Deployment behind Traefik |
+| [deploy/cloud-init.yaml](deploy/cloud-init.yaml) | A fresh Debian VPS: SSH keys only, firewall, updates, Caddy, Vector, Hato |
+| [compose.example.yaml](compose.example.yaml) | Docker deployment behind Traefik |
+
+Releases are built by [the release workflow](.github/workflows/release.yml) for x86_64 and aarch64 when a `v*` tag is pushed.
 
 ## Development
 
