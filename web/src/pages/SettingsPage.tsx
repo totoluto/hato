@@ -33,19 +33,30 @@ function Row({label, children}: {label: string; children: React.ReactNode}) {
 
 function AlertsForm({initial, onSaved}: {initial: Settings; onSaved: () => void}) {
 	const [form, setForm] = useState(initial);
+	// The saved URL never comes back (it holds the webhook's secret): empty keeps it, "Remove" clears it.
+	const [url, setUrl] = useState('');
+	const [remove, setRemove] = useState(false);
 	const [busy, setBusy] = useState(false);
-	useEffect(() => setForm(initial), [initial]);
-	const dirty = JSON.stringify(form) !== JSON.stringify(initial);
+	useEffect(() => { setForm(initial); setUrl(''); setRemove(false); }, [initial]);
+	const dirty = url !== '' || remove || JSON.stringify(form) !== JSON.stringify(initial);
 	async function save() {
 		setBusy(true);
-		if (await attempt(() => http.put('/api/settings', {...form, alertWebhookUrl: form.alertWebhookUrl || null}), 'Settings saved')) onSaved();
+		const {alertFormat, deliveryRetentionDays} = form;
+		const alertWebhookUrl = remove ? '' : url.trim() || undefined;
+		if (await attempt(() => http.put('/api/settings', {alertWebhookUrl, alertFormat, deliveryRetentionDays}), 'Settings saved')) onSaved();
 		setBusy(false);
 	}
+	const hint = remove ? 'Removed when you save.' : initial.alertWebhookSet ? 'A URL is saved. Enter a new one to replace it.' : 'A Discord webhook, an ntfy topic URL or any endpoint that takes JSON. Leave empty to only log alerts.';
 	return (
 		<form className="grid gap-4 rounded-lg border bg-card p-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
 			<div className="grid gap-4 sm:grid-cols-[1fr_10rem]">
-				<Field label="Webhook URL" hint="A Discord webhook, an ntfy topic URL or any endpoint that takes JSON. Leave empty to only log alerts.">
-					{(id) => <Input id={id} type="url" value={form.alertWebhookUrl ?? ''} onChange={(e) => setForm({...form, alertWebhookUrl: e.target.value})} placeholder="https://ntfy.sh/your-topic" spellCheck={false} />}
+				<Field label="Webhook URL" hint={hint}>
+					{(id) => (
+						<div className="flex gap-2">
+							<Input id={id} type="url" value={url} disabled={remove} onChange={(e) => setUrl(e.target.value)} placeholder={initial.alertWebhookSet ? 'Saved' : 'https://ntfy.sh/your-topic'} spellCheck={false} />
+							{initial.alertWebhookSet && <Button type="button" variant="outline" onClick={() => { setRemove(!remove); setUrl(''); }}>{remove ? 'Keep' : 'Remove'}</Button>}
+						</div>
+					)}
 				</Field>
 				<Field label="Format">
 					{(id) => (
@@ -64,7 +75,7 @@ function AlertsForm({initial, onSaved}: {initial: Settings; onSaved: () => void}
 				{(id) => <Input id={id} type="number" min={1} max={365} required value={form.deliveryRetentionDays} onChange={(e) => setForm({...form, deliveryRetentionDays: Number(e.target.value)})} />}
 			</Field>
 			<div className="flex flex-wrap justify-end gap-2">
-				<Button type="button" variant="outline" disabled={dirty || !initial.alertWebhookUrl} title={dirty ? 'Save first' : undefined} onClick={() => attempt(() => http.post('/api/settings/test-alert'), 'Test alert sent')}>Send test alert</Button>
+				<Button type="button" variant="outline" disabled={dirty || !initial.alertWebhookSet} title={dirty ? 'Save first' : undefined} onClick={() => attempt(() => http.post('/api/settings/test-alert'), 'Test alert sent')}>Send test alert</Button>
 				<Button type="submit" disabled={busy || !dirty}>{busy && <Loader2 className="animate-spin" />}Save</Button>
 			</div>
 		</form>

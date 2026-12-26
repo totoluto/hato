@@ -497,3 +497,53 @@ async fn limits_pushes_per_ticket_and_renewal_revokes_the_old_ticket() {
 	assert!(statuses.contains(&"revoked") && statuses.contains(&"active"));
 	assert!(renewed["ticket"].as_str().unwrap() != ticket);
 }
+
+#[tokio::test]
+async fn the_webhook_url_is_sealed_and_never_sent_back() {
+	let mut hato = Harness::new().await;
+	hato.set_up("correct horse battery").await;
+	let save = |url: Option<&str>| {
+		let mut body = json!({"alertFormat": "ntfy", "deliveryRetentionDays": 7});
+		if let Some(url) = url {
+			body["alertWebhookUrl"] = json!(url);
+		}
+		body
+	};
+	let stored = |hato: &Harness| {
+		let db = hato.state.db.clone();
+		async move {
+			sqlx::query_scalar::<_, String>("SELECT value FROM setting WHERE key = 'alert_webhook_url'")
+				.fetch_optional(&db)
+				.await
+				.unwrap()
+		}
+	};
+
+	let (status, _, _) = hato
+		.call("PUT", "/api/settings", Some(save(Some("https://ntfy.sh/secret-topic"))))
+		.await;
+	assert_eq!(status, StatusCode::NO_CONTENT);
+	assert!(!stored(&hato).await.unwrap().contains("secret-topic"), "sealed at rest");
+
+	let (_, view, headers) = hato.call("GET", "/api/settings", None).await;
+	assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+	assert_eq!(
+		view["settings"],
+		json!({"alertWebhookSet": true, "alertFormat": "ntfy", "deliveryRetentionDays": 7})
+	);
+	assert!(!view.to_string().contains("secret-topic"));
+
+	// Without a URL the saved one stays; an empty one removes it.
+	let (status, _, _) = hato.call("PUT", "/api/settings", Some(save(None))).await;
+	assert_eq!(status, StatusCode::NO_CONTENT);
+	let settings = hato::settings::Settings::load(&hato.state.db).await.unwrap();
+	assert_eq!(
+		settings.webhook_url(&hato.state.config.data_key).as_deref(),
+		Some("https://ntfy.sh/secret-topic")
+	);
+	hato.call("PUT", "/api/settings", Some(save(Some("")))).await;
+	assert_eq!(stored(&hato).await, None);
+
+	let (status, _, _) = hato.call("PUT", "/api/settings", Some(save(Some("ftp://nope")))).await;
+	assert_eq!(status, StatusCode::BAD_REQUEST);
+}

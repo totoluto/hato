@@ -45,11 +45,12 @@ pub async fn build_state(config: Config) -> anyhow::Result<Arc<AppState>> {
 	if apns.is_none() {
 		tracing::warn!("HATO_APNS_KEY_FILE is not set: pushes are refused until an Apple key is configured");
 	}
+	let alerts = Arc::new(Alerts::new(config.data_key));
 	let state = Arc::new(AppState {
 		config,
 		db,
 		apns,
-		alerts: Arc::new(Alerts::default()),
+		alerts,
 		limits: Default::default(),
 		apns_status: Default::default(),
 		setup: Default::default(),

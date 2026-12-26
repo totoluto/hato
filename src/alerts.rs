@@ -12,11 +12,14 @@ const COOLDOWN_SECS: i64 = 60 * 60;
 pub struct Alerts {
 	http: reqwest::Client,
 	last_sent: Mutex<HashMap<&'static str, i64>>,
+	/// `HATO_DATA_KEY`, which seals the webhook URL.
+	data_key: [u8; 32],
 }
 
-impl Default for Alerts {
-	fn default() -> Self {
+impl Alerts {
+	pub fn new(data_key: [u8; 32]) -> Self {
 		Self {
+			data_key,
 			http: reqwest::Client::builder()
 				.timeout(Duration::from_secs(10))
 				.build()
@@ -24,9 +27,7 @@ impl Default for Alerts {
 			last_sent: Mutex::new(HashMap::new()),
 		}
 	}
-}
 
-impl Alerts {
 	/// Sends in the background; never blocks or fails the caller.
 	pub fn raise(self: &Arc<Self>, db: &SqlitePool, event: &'static str, title: String, message: String) {
 		{
@@ -49,7 +50,9 @@ impl Alerts {
 	/// Also used by the "Send test alert" button, which waits for the answer.
 	pub async fn deliver(&self, db: &SqlitePool, event: &str, title: &str, message: &str) -> anyhow::Result<()> {
 		let settings = Settings::load(db).await?;
-		let Some(url) = settings.alert_webhook_url else { return Ok(()) };
+		let Some(url) = settings.webhook_url(&self.data_key) else {
+			return Ok(());
+		};
 
 		let request = match settings.alert_format.as_str() {
 			"discord" => self.http.post(&url).json(&json!({

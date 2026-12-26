@@ -33,7 +33,7 @@ export type Delivery = {
 };
 export type Deliveries = {items: Delivery[]; counts: {sent: number; failed: number; unregistered: number; rateLimited: number}};
 
-export type Settings = {alertWebhookUrl: string | null; alertFormat: 'discord' | 'ntfy' | 'json'; deliveryRetentionDays: number};
+export type Settings = {alertWebhookSet: boolean; alertFormat: 'discord' | 'ntfy' | 'json'; deliveryRetentionDays: number};
 export type SettingsView = {settings: Settings; apns: ApnsKey | null; ticketKeyId: string; ticketKeys: number; publicUrl: string};
 export type Session = {id: string; createdAt: Unix; lastSeenAt: Unix; userAgent: string | null; current: boolean};
 export type TotpSetup = {secret: string; otpauthUrl: string; qr: string[]};

@@ -426,7 +426,11 @@ async fn settings(State(state): State<SharedState>, _admin: AdminSession) -> Api
 		.as_ref()
 		.map(|apns| json!({"keyId": apns.key_id(), "teamId": apns.team_id()}));
 	Ok(Json(json!({
-		"settings": settings,
+		"settings": {
+			"alertWebhookSet": settings.alert_webhook.is_some(),
+			"alertFormat": settings.alert_format,
+			"deliveryRetentionDays": settings.delivery_retention_days,
+		},
 		"apns": apns,
 		"ticketKeyId": state.config.ticket_key_id,
 		"ticketKeys": state.config.ticket_keys.len(),
@@ -434,28 +438,45 @@ async fn settings(State(state): State<SharedState>, _admin: AdminSession) -> Api
 	})))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SettingsBody {
+	/// Missing keeps the saved URL (the page never gets it back), empty removes it.
+	alert_webhook_url: Option<String>,
+	alert_format: String,
+	delivery_retention_days: i64,
+}
+
 async fn save_settings(
 	State(state): State<SharedState>,
 	_admin: AdminSession,
-	request: Result<Json<Settings>, JsonRejection>,
+	request: Result<Json<SettingsBody>, JsonRejection>,
 ) -> ApiResult<StatusCode> {
-	let mut settings = body(request)?;
-	settings.alert_webhook_url = settings
-		.alert_webhook_url
-		.map(|url| url.trim().to_string())
-		.filter(|url| !url.is_empty());
-	if let Some(url) = &settings.alert_webhook_url {
-		let valid = (url.starts_with("https://") || url.starts_with("http://")) && url.len() <= 2048 && reqwest::Url::parse(url).is_ok();
-		if !valid {
-			return Err(ApiError::bad_request("The alert webhook must be an http(s) URL."));
+	let request = body(request)?;
+	let mut settings = Settings::load(&state.db).await?;
+	let key = &state.config.data_key;
+	let url = match request.alert_webhook_url.as_deref().map(str::trim) {
+		None => settings.webhook_url(key),
+		Some("") => None,
+		Some(url) => {
+			let valid =
+				(url.starts_with("https://") || url.starts_with("http://")) && url.len() <= 2048 && reqwest::Url::parse(url).is_ok();
+			if !valid {
+				return Err(ApiError::bad_request("The alert webhook must be an http(s) URL."));
+			}
+			Some(url.to_string())
 		}
-	}
-	if !ALERT_FORMATS.contains(&settings.alert_format.as_str()) {
+	};
+	if !ALERT_FORMATS.contains(&request.alert_format.as_str()) {
 		return Err(ApiError::bad_request("The alert format is discord, ntfy or json."));
 	}
-	if !(1..=365).contains(&settings.delivery_retention_days) {
+	if !(1..=365).contains(&request.delivery_retention_days) {
 		return Err(ApiError::bad_request("Keep deliveries 1 to 365 days."));
 	}
+	// Re-sealing a kept URL also seals one v0.1.0 stored in plain text.
+	settings.set_webhook_url(key, url.as_deref());
+	settings.alert_format = request.alert_format;
+	settings.delivery_retention_days = request.delivery_retention_days;
 	settings.save(&state.db).await?;
 	Ok(StatusCode::NO_CONTENT)
 }
