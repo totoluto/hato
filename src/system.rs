@@ -2,7 +2,8 @@
 
 use std::{
 	fs,
-	os::unix::fs::{PermissionsExt, chown},
+	io::Write,
+	os::unix::fs::{OpenOptionsExt, PermissionsExt, chown},
 	path::Path,
 	process::Command,
 	time::Duration,
@@ -101,17 +102,7 @@ pub async fn install(options: InstallOptions) -> Result<()> {
 		fs::copy(key, APNS_KEY).with_context(|| format!("copying the APNs key {key}"))?;
 		restrict(APNS_KEY, 0o640, gid)?;
 	}
-	if let Ok(existing) = fs::read_to_string(ENV_FILE) {
-		println!("Keeping the keys in {ENV_FILE}: they open the existing tickets and admin.");
-		if let Some(apns) = apns_lines(&options) {
-			fs::write(ENV_FILE, with_apns(&existing, &apns))?;
-			println!("Set the Apple key in {ENV_FILE}.");
-		}
-	} else {
-		fs::write(ENV_FILE, env_file(domain, &options))?;
-		restrict(ENV_FILE, 0o640, gid)?;
-		println!("Wrote {ENV_FILE} with new keys.");
-	}
+	write_env(ENV_FILE, domain, &options, gid)?;
 
 	fs::write(UNIT, UNIT_FILE)?;
 	write_caddy_site(domain)?;
@@ -129,6 +120,42 @@ pub async fn install(options: InstallOptions) -> Result<()> {
 		println!("No Apple key yet: run `hato install` again with --apns-key, --apns-key-id and --apns-team-id.");
 	}
 	Ok(())
+}
+
+/// Keeps an existing env file (adding the Apple key when given); fresh keys only when there is no file at all.
+fn write_env(path: &str, domain: &str, options: &InstallOptions, gid: u32) -> Result<()> {
+	match fs::read_to_string(path) {
+		Ok(existing) => {
+			println!("Keeping the keys in {path}: they open the existing tickets and admin.");
+			if let Some(apns) = apns_lines(options) {
+				write_restricted(path, &with_apns(&existing, &apns), gid)?;
+				println!("Set the Apple key in {path}.");
+			}
+		}
+		Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+			write_restricted(path, &env_file(domain, options), gid)?;
+			println!("Wrote {path} with new keys.");
+		}
+		// New keys over an unreadable file would lock out every ticket and the admin.
+		Err(err) => return Err(err).with_context(|| format!("reading {path}; fix or restore it, then run install again")),
+	}
+	Ok(())
+}
+
+/// Written next to it with tight permissions, then renamed: never a half-written or world-readable file with the keys.
+fn write_restricted(path: &str, contents: &str, gid: u32) -> Result<()> {
+	let new = format!("{path}.new");
+	let mut file = fs::OpenOptions::new()
+		.write(true)
+		.create(true)
+		.truncate(true)
+		.mode(0o600)
+		.open(&new)
+		.with_context(|| format!("writing {new}"))?;
+	file.write_all(contents.as_bytes())?;
+	file.sync_all()?;
+	restrict(&new, 0o640, gid)?;
+	fs::rename(&new, path).with_context(|| format!("replacing {path}"))
 }
 
 /// The Apple key lines, when all three flags are given.
@@ -345,5 +372,23 @@ mod tests {
 		let existing = "HATO_DATA_KEY=x\n# HATO_APNS_KEY_FILE=/etc/hato/apns.p8\n# HATO_APNS_KEY_ID=\nHATO_APNS_TEAM_ID=OLD\n";
 		let updated = with_apns(existing, "HATO_APNS_KEY_ID=NEW\n");
 		assert_eq!(updated, "HATO_DATA_KEY=x\nHATO_APNS_KEY_ID=NEW\n");
+	}
+
+	#[test]
+	fn keeps_an_env_file_it_cannot_read() {
+		let path = std::env::temp_dir().join(format!("hato-env-{}", std::process::id()));
+		let path = path.to_str().unwrap();
+		fs::write(path, b"HATO_DATA_KEY=\xff").unwrap();
+		let options = InstallOptions {
+			domain: "push.example.com".into(),
+			apns_key: None,
+			apns_key_id: None,
+			apns_team_id: None,
+		};
+
+		let err = write_env(path, "push.example.com", &options, 0).unwrap_err();
+		assert!(format!("{err:#}").starts_with(&format!("reading {path}")), "{err:#}");
+		assert_eq!(fs::read(path).unwrap(), b"HATO_DATA_KEY=\xff", "no new keys over it");
+		fs::remove_file(path).unwrap();
 	}
 }
