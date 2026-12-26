@@ -1,7 +1,8 @@
 import {useEffect, useMemo, useState} from 'react';
 import {createBrowserRouter, RouterProvider} from 'react-router';
 import {Loader2} from 'lucide-react';
-import {http, onUnauthorized} from '@/lib/api';
+import {toast} from 'sonner';
+import {ApiError, http, onUnauthorized} from '@/lib/api';
 import {AppShell} from '@/components/AppShell';
 import {ErrorNotice} from '@/components/ErrorNotice';
 import {EmptyState} from '@/components/EmptyState';
@@ -21,6 +22,10 @@ export function App() {
 	const [auth, setAuth] = useState<AuthState>();
 	const [error, setError] = useState<unknown>();
 	const signedOut = () => setAuth({setup: false, authenticated: false});
+	// A 401 means the session had ended already, and the 401 handler shows the sign-in page.
+	const logout = () => http.post('/api/logout').then(signedOut, (err: Error) => {
+		if (!(err instanceof ApiError && err.status === 401)) toast.error(`Still signed in: ${err.message}. Try again.`);
+	});
 
 	useEffect(() => {
 		http.get<AuthState>('/api/state').then(setAuth, setError);
@@ -29,7 +34,7 @@ export function App() {
 
 	const router = useMemo(() => createBrowserRouter([
 		{
-			element: <AppShell onLogout={() => http.post('/api/logout').finally(signedOut)} />,
+			element: <AppShell onLogout={logout} />,
 			errorElement: <div className="p-6"><ErrorNotice error={new Error('This page failed to render.')} /></div>,
 			children: [
 				{path: '/', element: <OverviewPage />},
