@@ -311,7 +311,7 @@ async fn verify_credentials(state: &SharedState, ip: &str, password: String, cod
 		tokio::time::sleep(Duration::from_secs(delay.min(60))).await;
 	}
 
-	let admin = sqlx::query_as::<_, AdminRow>("SELECT password_hash, totp_secret, totp_last_step FROM admin WHERE id = 1")
+	let admin = sqlx::query_as::<_, AdminRow>("SELECT password_hash, totp_secret FROM admin WHERE id = 1")
 		.fetch_optional(&state.db)
 		.await?;
 	let valid_step = match admin {
@@ -319,13 +319,24 @@ async fn verify_credentials(state: &SharedState, ip: &str, password: String, cod
 			crypto::open(&state.config.data_key, TOTP_AAD, &admin.totp_secret)
 				.map(totp)
 				.and_then(|totp| code_step(&totp, code.trim()))
-				// A code that was already used, also by an attacker who watched it, is rejected.
-				.filter(|step| *step > admin.totp_last_step)
 		}
 		_ => None,
 	};
+	// Claiming the step in the database rejects a used code, also when two sign-ins with it race.
+	let accepted = match valid_step {
+		Some(step) => {
+			sqlx::query("UPDATE admin SET totp_last_step = ? WHERE id = 1 AND totp_last_step < ?")
+				.bind(step)
+				.bind(step)
+				.execute(&state.db)
+				.await?
+				.rows_affected()
+				== 1
+		}
+		None => false,
+	};
 
-	let Some(step) = valid_step else {
+	if !accepted {
 		let _ = state.limits.login_ip.hit(ip);
 		let _ = state.limits.login_all.hit("all");
 		if state.limits.login_all.count("all") == SLOWDOWN_AFTER {
@@ -341,13 +352,7 @@ async fn verify_credentials(state: &SharedState, ip: &str, password: String, cod
 			"invalid_credentials",
 			"The password or the code is wrong.",
 		));
-	};
-
-	sqlx::query("UPDATE admin SET totp_last_step = ? WHERE id = 1 AND totp_last_step < ?")
-		.bind(step)
-		.bind(step)
-		.execute(&state.db)
-		.await?;
+	}
 	state.limits.login_ip.reset(ip);
 	Ok(())
 }
@@ -356,7 +361,6 @@ async fn verify_credentials(state: &SharedState, ip: &str, password: String, cod
 struct AdminRow {
 	password_hash: String,
 	totp_secret: String,
-	totp_last_step: i64,
 }
 
 async fn login(

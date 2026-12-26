@@ -144,23 +144,24 @@ impl Harness {
 		totp.generate((hato::time::now() + offset_steps * 30) as u64).to_string()
 	}
 
-	/// Runs setup and returns the TOTP secret.
-	async fn set_up(&mut self, password: &str) -> String {
+	/// Runs setup and returns the TOTP secret and the code that setup used.
+	async fn set_up(&mut self, password: &str) -> (String, String) {
 		let token = self.state.setup.lock().unwrap().as_ref().unwrap().token.clone();
 		let (status, totp, _) = self.call("POST", "/api/setup/totp", Some(json!({"token": token}))).await;
 		assert_eq!(status, StatusCode::OK);
 		let secret = totp["secret"].as_str().unwrap().to_string();
 		assert!(totp["qr"].as_array().unwrap().len() >= 21, "a QR matrix");
 
+		let code = Self::code(&secret, 0);
 		let (status, _, _) = self
 			.call(
 				"POST",
 				"/api/setup",
-				Some(json!({"token": token, "password": password, "code": Self::code(&secret, 0)})),
+				Some(json!({"token": token, "password": password, "code": code})),
 			)
 			.await;
 		assert_eq!(status, StatusCode::OK);
-		secret
+		(secret, code)
 	}
 
 	async fn create_app(&mut self) -> i64 {
@@ -207,7 +208,7 @@ async fn setup_login_and_the_single_admin() {
 		(StatusCode::UNAUTHORIZED, Some("invalid_setup_token"))
 	);
 
-	let secret = hato.set_up("correct horse battery").await;
+	let (secret, setup_code) = hato.set_up("correct horse battery").await;
 	let (_, state, _) = hato.call("GET", "/api/state", None).await;
 	assert_eq!(state, json!({"setup": false, "authenticated": true}));
 
@@ -223,7 +224,7 @@ async fn setup_login_and_the_single_admin() {
 		.call(
 			"POST",
 			"/api/login",
-			Some(json!({"password": "correct horse battery", "code": Harness::code(&secret, 0)})),
+			Some(json!({"password": "correct horse battery", "code": setup_code})),
 		)
 		.await;
 	assert_eq!(status, StatusCode::UNAUTHORIZED, "replayed code");
@@ -247,7 +248,7 @@ async fn setup_login_and_the_single_admin() {
 #[tokio::test]
 async fn rate_limits_failed_sign_ins_per_ip_without_saying_what_was_wrong() {
 	let mut hato = Harness::new().await;
-	let secret = hato.set_up("correct horse battery").await;
+	let (secret, _) = hato.set_up("correct horse battery").await;
 	hato.cookie = None;
 
 	for _ in 0..5 {
@@ -290,6 +291,28 @@ async fn rate_limits_failed_sign_ins_per_ip_without_saying_what_was_wrong() {
 		)
 		.await;
 	assert_eq!(status, StatusCode::OK, "another IP isn't blocked");
+}
+
+#[tokio::test]
+async fn a_code_signs_in_once_even_when_two_sign_ins_race() {
+	let mut hato = Harness::new().await;
+	let (secret, _) = hato.set_up("correct horse battery").await;
+	let body = json!({"password": "correct horse battery", "code": Harness::code(&secret, 1)}).to_string();
+	let login = || {
+		let request = Request::builder()
+			.method("POST")
+			.uri("/api/login")
+			.header(header::ORIGIN, ORIGIN)
+			.header(header::CONTENT_TYPE, "application/json")
+			.body(Body::from(body.clone()))
+			.unwrap();
+		hato.router.clone().layer(MockConnectInfo(hato.ip)).oneshot(request)
+	};
+
+	let (first, second) = tokio::join!(login(), login());
+	let mut statuses = [first.unwrap().status(), second.unwrap().status()];
+	statuses.sort();
+	assert_eq!(statuses, [StatusCode::OK, StatusCode::UNAUTHORIZED]);
 }
 
 #[tokio::test]
