@@ -13,7 +13,7 @@ users:
 
 package_update: true
 package_upgrade: true
-packages: [caddy, nftables, unattended-upgrades, sqlite3, curl, ca-certificates, openssl]
+packages: [caddy, nftables, unattended-upgrades, sqlite3, curl, ca-certificates, gnupg, openssl]
 
 write_files:
   # Hato's release signing key (deploy/release-key.pem): the downloaded binary must be signed with it.
@@ -22,6 +22,20 @@ write_files:
       -----BEGIN PUBLIC KEY-----
       MCowBQYDK2VwAyEA31rSSS2b/e/V5LU+X/phcz1GundRnd2R9iBfFwqMy3c=
       -----END PUBLIC KEY-----
+  # Vector isn't in Debian: its apt repository, trusted only with its signing key pinned by fingerprint.
+  - path: /usr/local/sbin/add-vector-repo
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      set -eu
+      fingerprint=FBC83025C7F26E39DBCCDCD9ED518768DAA61968
+      curl -fsSL https://install.datadoghq.com/vector/keys/vector-packages.asc -o /tmp/vector.asc
+      primary=$(gpg --show-keys --with-colons /tmp/vector.asc | awk -F: '$1 == "pub" { pub = 1; next } pub && $1 == "fpr" { print $10; pub = 0 }')
+      [ "$primary" = "$fingerprint" ] || { echo "Vector's signing key is $primary, expected $fingerprint" >&2; exit 1; }
+      gpg --dearmor < /tmp/vector.asc > /usr/share/keyrings/vector-archive-keyring.gpg
+      echo "deb [signed-by=/usr/share/keyrings/vector-archive-keyring.gpg] https://apt.vector.dev/ stable vector-0" > /etc/apt/sources.list.d/vector.list
+      apt-get update
+      apt-get install -y vector
   - path: /etc/ssh/sshd_config.d/10-hato.conf
     content: |
       PasswordAuthentication no
@@ -49,10 +63,8 @@ write_files:
 runcmd:
   - systemctl enable --now nftables
   - systemctl restart ssh
-  # Vector isn't in Debian: install it from its own apt repository, then configure it
-  # with the agent file from Turtle Ops (Security > Sources).
-  - curl -fsSL https://setup.vector.dev | bash
-  - apt-get install -y vector
+  # Vector ships the logs to Turtle Ops: configure it with the agent file from Turtle Ops (Security > Sources).
+  - /usr/local/sbin/add-vector-repo
   - usermod -aG systemd-journal vector
   - [sh, -c, 'cd /tmp && A=hato-$(uname -m)-linux && curl -fsSLO https://github.com/totoluto/hato/releases/latest/download/$A && curl -fsSLO https://github.com/totoluto/hato/releases/latest/download/$A.sig && openssl pkeyutl -verify -rawin -pubin -inkey /etc/hato-release.pem -in $A -sigfile $A.sig && install -m 755 $A /usr/local/bin/hato']
   - [/usr/local/bin/hato, install, --domain, push.example.com] # CHANGE ME
