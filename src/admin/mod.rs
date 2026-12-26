@@ -15,6 +15,13 @@ pub fn routes(state: SharedState) -> Router<SharedState> {
 	auth::routes()
 		.merge(api::routes())
 		.layer(middleware::from_fn_with_state(state, same_origin))
+		// Admin answers (sessions, tickets, setup secrets) must not linger in a browser or proxy cache.
+		.layer(middleware::map_response(|mut response: Response| async {
+			response
+				.headers_mut()
+				.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+			response
+		}))
 }
 
 /// CSRF protection next to `SameSite=Strict`: every admin write must come from Hato's own origin.

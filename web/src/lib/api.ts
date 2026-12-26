@@ -22,7 +22,7 @@ export function showSignIn() {
 	unauthorized();
 }
 
-const AUTH_PATHS = ['/api/login', '/api/setup', '/api/state', '/api/password'];
+const AUTH_PATHS = ['/api/login', '/api/setup', '/api/state'];
 
 export async function api<T = unknown>(path: string, method = 'GET', body?: unknown): Promise<T> {
 	const res = await fetch(path, {
@@ -31,9 +31,10 @@ export async function api<T = unknown>(path: string, method = 'GET', body?: unkn
 		body: body === undefined ? undefined : JSON.stringify(body),
 		credentials: 'same-origin',
 	});
-	if (res.status === 401 && !AUTH_PATHS.some((p) => path.startsWith(p))) unauthorized();
 	if (!res.ok) {
 		const problem = (await res.json().catch(() => ({}))) as {error?: string; message?: string};
+		// Only an expired session means "sign in again"; a wrong password on /api/password is a 401 too.
+		if (res.status === 401 && problem.error === 'unauthorized' && !AUTH_PATHS.some((p) => path.startsWith(p))) unauthorized();
 		const fallback = res.status === 429 ? 'Too many attempts. Wait a few minutes and try again.' : res.statusText || `Request failed (${res.status})`;
 		throw new ApiError(res.status, problem.error ?? 'unknown', problem.message ?? fallback);
 	}
