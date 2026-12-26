@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, SqlitePool};
 use subtle::ConstantTimeEq;
+use tokio::sync::Semaphore;
 use totp_rs::{Builder, Totp};
 
 use crate::{
@@ -35,6 +36,9 @@ const SLOWDOWN_AFTER: u32 = 20;
 const MAX_FAILURES_PER_IP: u32 = 5;
 const SETUP_TOKEN_SECS: i64 = 60 * 60;
 const TOTP_AAD: &[u8] = b"hato/totp/v1";
+/// Argon2 takes about 19 MiB and a CPU core per run: more parallel sign-ins wait instead of exhausting a small server.
+/// The permit moves into the blocking task, so a cancelled request keeps it until the hash is done.
+static PASSWORD_CHECKS: Semaphore = Semaphore::const_new(2);
 
 pub fn routes() -> Router<SharedState> {
 	Router::new()
@@ -117,7 +121,9 @@ fn code_step(totp: &Totp, code: &str) -> Option<i64> {
 }
 
 async fn hash_password(password: String) -> anyhow::Result<String> {
+	let permit = PASSWORD_CHECKS.acquire().await?;
 	tokio::task::spawn_blocking(move || {
+		let _permit = permit;
 		Argon2::default()
 			.hash_password(password.as_bytes())
 			.map(|hash| hash.to_string())
@@ -127,7 +133,11 @@ async fn hash_password(password: String) -> anyhow::Result<String> {
 }
 
 async fn verify_password(password: String, hash: String) -> bool {
+	let Ok(permit) = PASSWORD_CHECKS.acquire().await else {
+		return false;
+	};
 	tokio::task::spawn_blocking(move || {
+		let _permit = permit;
 		PasswordHash::new(&hash).is_ok_and(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
 	})
 	.await
