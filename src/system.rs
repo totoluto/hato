@@ -263,17 +263,22 @@ pub async fn update(version: Option<String>) -> Result<()> {
 	fs::copy(BIN, &old).context("backing up the current binary")?;
 	replace_binary(&binary)?;
 
-	run("systemctl", &["restart", "hato"])?;
-	if let Err(err) = wait_for_health().await {
+	if let Err(err) = restart().await {
 		eprintln!("Hato {tag} didn't start ({err:#}); going back to {current}.");
 		fs::rename(&old, BIN)?;
-		run("systemctl", &["restart", "hato"])?;
-		wait_for_health().await.context("the previous version doesn't start either")?;
+		restart().await.context("the previous version doesn't start either")?;
 		bail!("update to {tag} failed; see journalctl -u hato");
 	}
 	fs::remove_file(&old)?;
 	println!("Updated to Hato {tag}.");
 	Ok(())
+}
+
+/// Restarts the service and waits until it answers. `reset-failed` clears the start limit a crashing release may have hit.
+async fn restart() -> Result<()> {
+	run("systemctl", &["reset-failed", "hato"])?;
+	run("systemctl", &["restart", "hato"])?;
+	wait_for_health().await
 }
 
 /// Write next to it, then rename: the running binary can't be overwritten ("text file busy"), but it can be replaced.
