@@ -9,7 +9,7 @@ import {RelativeTime} from '@/components/RelativeTime';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from '@/components/ui/select';
-import {http} from '@/lib/api';
+import {http, showSignIn} from '@/lib/api';
 import {attempt} from '@/lib/notify';
 import {useApi} from '@/lib/useApi';
 import {deviceLabel} from '@/lib/utils';
@@ -95,8 +95,8 @@ function PasswordForm() {
 	const [busy, setBusy] = useState(false);
 	async function save() {
 		setBusy(true);
-		if (await attempt(() => http.post('/api/password', form), 'Password changed. Other sessions were signed out.')) setForm({currentPassword: '', newPassword: '', code: ''});
-		setBusy(false);
+		if (await attempt(() => http.post('/api/password', form), 'Password changed. Sign in with the new password.')) showSignIn();
+		else setBusy(false);
 	}
 	return (
 		<form className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-3" onSubmit={(e) => { e.preventDefault(); save(); }}>

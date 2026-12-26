@@ -17,6 +17,11 @@ export function onUnauthorized(handler: () => void) {
 	unauthorized = handler;
 }
 
+/** Shows the sign-in page, as after a 401. */
+export function showSignIn() {
+	unauthorized();
+}
+
 const AUTH_PATHS = ['/api/login', '/api/setup', '/api/state', '/api/password'];
 
 export async function api<T = unknown>(path: string, method = 'GET', body?: unknown): Promise<T> {

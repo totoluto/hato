@@ -270,6 +270,29 @@ async fn setup_tokens_expire_and_stop_after_the_first_admin() {
 }
 
 #[tokio::test]
+async fn changing_the_password_ends_every_session() {
+	let mut hato = Harness::new().await;
+	let (secret, _) = hato.set_up("correct horse battery").await;
+	let (status, _, headers) = hato
+		.call(
+			"POST",
+			"/api/password",
+			Some(
+				json!({"currentPassword": "correct horse battery", "code": Harness::code(&secret, 1), "newPassword": "a brand new password"}),
+			),
+		)
+		.await;
+	assert_eq!(status, StatusCode::NO_CONTENT);
+	assert!(headers[header::SET_COOKIE].to_str().unwrap().contains("Max-Age=0"));
+
+	let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session")
+		.fetch_one(&hato.state.db)
+		.await
+		.unwrap();
+	assert_eq!(sessions, 0, "this session ends too");
+}
+
+#[tokio::test]
 async fn rate_limits_failed_sign_ins_per_ip_without_saying_what_was_wrong() {
 	let mut hato = Harness::new().await;
 	let (secret, _) = hato.set_up("correct horse battery").await;

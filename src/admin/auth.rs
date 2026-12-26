@@ -385,9 +385,14 @@ async fn logout(State(state): State<SharedState>, session: AdminSession) -> ApiR
 		.bind(&session.id_hash)
 		.execute(&state.db)
 		.await?;
+	Ok(signed_out(&state))
+}
+
+/// 204 that also removes the cookie from the browser.
+fn signed_out(state: &SharedState) -> Response {
 	let mut response = StatusCode::NO_CONTENT.into_response();
-	response.headers_mut().insert(header::SET_COOKIE, session_cookie(&state, "", 0));
-	Ok(response)
+	response.headers_mut().insert(header::SET_COOKIE, session_cookie(state, "", 0));
+	response
 }
 
 #[derive(Serialize, FromRow)]
@@ -436,29 +441,28 @@ struct PasswordBody {
 	new_password: String,
 }
 
-/// Needs the current password and a code; ends every other session.
+/// Needs the current password and a code; ends every session, this one too, so the next sign-in uses the new password.
 async fn change_password(
 	State(state): State<SharedState>,
-	session: AdminSession,
+	_session: AdminSession,
 	ConnectInfo(peer): ConnectInfo<SocketAddr>,
 	headers: HeaderMap,
 	request: Result<Json<PasswordBody>, JsonRejection>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<Response> {
 	let request = body(request)?;
 	check_new_password(&request.new_password)?;
 	verify_credentials(&state, &state.client_ip(peer, &headers), request.current_password, &request.code).await?;
 
 	let hash = hash_password(request.new_password).await.map_err(|err| internal(&err))?;
+	let mut tx = state.db.begin().await?;
 	sqlx::query("UPDATE admin SET password_hash = ?, updated_at = ? WHERE id = 1")
 		.bind(hash)
 		.bind(now())
-		.execute(&state.db)
+		.execute(&mut *tx)
 		.await?;
-	sqlx::query("DELETE FROM session WHERE id_hash != ?")
-		.bind(&session.id_hash)
-		.execute(&state.db)
-		.await?;
-	Ok(StatusCode::NO_CONTENT)
+	sqlx::query("DELETE FROM session").execute(&mut *tx).await?;
+	tx.commit().await?;
+	Ok(signed_out(&state))
 }
 
 /// At startup: without an admin, enrolment waits for a token from `hato setup-token`. The token never goes to the log.
