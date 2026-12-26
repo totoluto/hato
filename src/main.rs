@@ -10,7 +10,8 @@ use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "usage:
   hato serve                      run the relay (default)
-  hato reset-admin                remove the admin; the next start prints a new setup token
+  hato setup-token                print a one-time setup token for /setup, valid for an hour
+  hato reset-admin                remove the admin, then restart and run setup-token
   sudo hato install --domain push.example.com [--apns-key AuthKey.p8 --apns-key-id ID --apns-team-id ID]
   sudo hato update [vX.Y.Z]       install the latest (or this) release and restart";
 
@@ -34,6 +35,7 @@ async fn run(args: Vec<String>) -> anyhow::Result<()> {
 
 	match args.first().map(String::as_str) {
 		None | Some("serve") => serve(Config::from_env()?).await,
+		Some("setup-token") => setup_token(Config::from_env()?).await,
 		Some("reset-admin") => reset_admin(Config::from_env()?).await,
 		Some("install") => system::install(install_options(&args[1..])?).await,
 		Some("update") => system::update(args.get(1).cloned()).await,
@@ -70,14 +72,27 @@ async fn serve(config: Config) -> anyhow::Result<()> {
 	Ok(())
 }
 
-/// Lost password or authenticator: removes the admin and every session; the next start prints a new setup token.
+/// Prints the token to the terminal only, so it never ends up in the journal or a log shipper.
+async fn setup_token(config: Config) -> anyhow::Result<()> {
+	// As root, SQLite would leave journal files the service user can't write.
+	anyhow::ensure!(!system::is_root(), "run it as Hato's user: sudo -u hato hato setup-token");
+	let db = connect(&config).await?;
+	let token = hato::admin::auth::issue_setup_token(&db).await?;
+	println!(
+		"Open {}/setup within an hour and enter this one-time setup token:\n\n  {token}\n",
+		config.public_url
+	);
+	Ok(())
+}
+
+/// Lost password or authenticator: removes the admin and every session; after a restart, `hato setup-token` allows a new setup.
 async fn reset_admin(config: Config) -> anyhow::Result<()> {
 	// As root, SQLite would leave journal files the service user can't write.
 	anyhow::ensure!(!system::is_root(), "run it as Hato's user: sudo -u hato hato reset-admin");
 	let db = connect(&config).await?;
 	sqlx::query("DELETE FROM session").execute(&db).await?;
 	sqlx::query("DELETE FROM admin").execute(&db).await?;
-	println!("The admin was removed. Restart Hato (sudo systemctl restart hato) and open /setup with the setup token from its log.");
+	println!("The admin was removed. Restart Hato (sudo systemctl restart hato), then run `sudo -u hato hato setup-token`.");
 	Ok(())
 }
 

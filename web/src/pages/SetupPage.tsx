@@ -11,7 +11,7 @@ import type {TotpSetup} from '@/lib/types';
 
 const MIN_PASSWORD = 12;
 
-/** First start: the setup token from the server log, then password and authenticator. */
+/** First start: a setup token from `hato setup-token`, then password and authenticator. */
 export function SetupPage({onDone}: {onDone: () => void}) {
 	const [token, setToken] = useState('');
 	const [totp, setTotp] = useState<TotpSetup>();
@@ -38,7 +38,7 @@ export function SetupPage({onDone}: {onDone: () => void}) {
 		<AuthCard title="Set up Hato" subtitle={totp ? 'Step 2 of 2: password and authenticator' : 'Step 1 of 2: prove you run this server'}>
 			{!totp ? (
 				<form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); run(async () => setTotp(await http.post<TotpSetup>('/api/setup/totp', {token}))); }}>
-					<p className="text-sm text-dim">Hato printed a one-time setup token to its log when it started. Find it with <code className="rounded bg-raised px-1 font-mono text-xs">docker compose logs hato</code>.</p>
+					<p className="text-sm text-dim">Get a one-time setup token on the server with <code className="rounded bg-raised px-1 font-mono text-xs">sudo -u hato hato setup-token</code> (Docker: <code className="rounded bg-raised px-1 font-mono text-xs">docker compose exec hato /hato setup-token</code>). It works for an hour.</p>
 					<Field label="Setup token">{(id) => <Input id={id} required autoFocus autoComplete="off" spellCheck={false} className="font-mono" value={token} onChange={(e) => setToken(e.target.value)} />}</Field>
 					{error !== undefined && <ErrorNotice error={error} />}
 					<Button type="submit" disabled={busy}>{busy && <Loader2 className="animate-spin" />}Continue</Button>

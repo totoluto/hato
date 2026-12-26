@@ -15,7 +15,7 @@ use qrcode::{Color, QrCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::FromRow;
+use sqlx::{FromRow, SqlitePool};
 use subtle::ConstantTimeEq;
 use totp_rs::{Builder, Totp};
 
@@ -23,7 +23,7 @@ use crate::{
 	crypto,
 	error::{ApiError, ApiResult},
 	relay::body,
-	state::{PendingSetup, SharedState},
+	state::SharedState,
 	time::now,
 };
 
@@ -33,6 +33,7 @@ const MIN_PASSWORD: usize = 12;
 /// From this many failures from all IPs in the window on, every sign-in waits longer.
 const SLOWDOWN_AFTER: u32 = 20;
 const MAX_FAILURES_PER_IP: u32 = 5;
+const SETUP_TOKEN_SECS: i64 = 60 * 60;
 const TOTP_AAD: &[u8] = b"hato/totp/v1";
 
 pub fn routes() -> Router<SharedState> {
@@ -58,7 +59,7 @@ impl FromRequestParts<SharedState> for AdminSession {
 	async fn from_request_parts(parts: &mut Parts, state: &SharedState) -> Result<Self, Self::Rejection> {
 		let jar = CookieJar::from_headers(&parts.headers);
 		let value = jar.get(cookie_name(state)).ok_or_else(ApiError::unauthorized)?.value();
-		let id_hash = hash_session(value);
+		let id_hash = hash_token(value);
 
 		let row = sqlx::query_as::<_, (i64, i64)>("SELECT created_at, last_seen_at FROM session WHERE id_hash = ?")
 			.bind(&id_hash)
@@ -92,7 +93,7 @@ fn cookie_name(state: &SharedState) -> &'static str {
 	if state.config.is_https() { "__Host-hato" } else { "hato" }
 }
 
-fn hash_session(value: &str) -> String {
+fn hash_token(value: &str) -> String {
 	hex(&Sha256::digest(value.as_bytes()))
 }
 
@@ -165,21 +166,25 @@ struct SetupTokenBody {
 }
 
 /// Checks the setup token (failures count like failed sign-ins) and returns the pending setup's TOTP.
-fn pending_totp(state: &SharedState, ip: &str, token: &str) -> ApiResult<Totp> {
+async fn pending_totp(state: &SharedState, ip: &str, token: &str) -> ApiResult<Totp> {
 	ensure_not_blocked(state, ip)?;
-	let setup = state.setup.lock().unwrap();
-	let Some(setup) = setup.as_ref() else {
+	let Some(secret) = state.setup.lock().unwrap().clone() else {
 		return Err(ApiError::new(StatusCode::CONFLICT, "already_set_up", "Hato is already set up."));
 	};
-	if !bool::from(setup.token.as_bytes().ct_eq(token.trim().as_bytes())) {
+	let stored = sqlx::query_scalar::<_, String>("SELECT token_hash FROM setup_token WHERE id = 1 AND expires_at > ?")
+		.bind(now())
+		.fetch_optional(&state.db)
+		.await?;
+	let valid = stored.is_some_and(|stored| bool::from(stored.as_bytes().ct_eq(hash_token(token.trim()).as_bytes())));
+	if !valid {
 		let _ = state.limits.login_ip.hit(ip);
 		return Err(ApiError::new(
 			StatusCode::UNAUTHORIZED,
 			"invalid_setup_token",
-			"The setup token is wrong.",
+			"The setup token is wrong or expired. Run `hato setup-token` for a new one.",
 		));
 	}
-	Ok(totp(setup.totp_secret.clone()))
+	Ok(totp(secret))
 }
 
 async fn setup_totp(
@@ -189,7 +194,7 @@ async fn setup_totp(
 	request: Result<Json<SetupTokenBody>, JsonRejection>,
 ) -> ApiResult<Json<Value>> {
 	let request = body(request)?;
-	let totp = pending_totp(&state, &state.client_ip(peer, &headers), &request.token)?;
+	let totp = pending_totp(&state, &state.client_ip(peer, &headers), &request.token).await?;
 	let url = totp.to_url().expect("account name is set");
 	// Rows of 0/1 modules: the page draws them as SVG rects, so no markup string reaches the browser.
 	let qr = QrCode::new(url.as_bytes()).expect("an otpauth URL fits into a QR code");
@@ -217,7 +222,7 @@ async fn setup(
 ) -> ApiResult<Response> {
 	let request = body(request)?;
 	let ip = state.client_ip(peer, &headers);
-	let totp = pending_totp(&state, &ip, &request.token)?;
+	let totp = pending_totp(&state, &ip, &request.token).await?;
 	check_new_password(&request.password)?;
 	let Some(step) = code_step(&totp, request.code.trim()) else {
 		return Err(ApiError::new(
@@ -243,6 +248,7 @@ async fn setup(
 	if inserted.rows_affected() == 0 {
 		return Err(ApiError::new(StatusCode::CONFLICT, "already_set_up", "Hato is already set up."));
 	}
+	sqlx::query("DELETE FROM setup_token").execute(&state.db).await?;
 	tracing::info!("admin set up");
 	start_session(&state, &headers).await
 }
@@ -270,7 +276,7 @@ async fn start_session(state: &SharedState, headers: &HeaderMap) -> ApiResult<Re
 		.and_then(|agent| agent.to_str().ok())
 		.map(|agent| agent.chars().take(300).collect::<String>());
 	sqlx::query("INSERT INTO session (id_hash, created_at, last_seen_at, user_agent) VALUES (?, ?, ?, ?)")
-		.bind(hash_session(&value))
+		.bind(hash_token(&value))
 		.bind(now)
 		.bind(now)
 		.bind(user_agent)
@@ -455,25 +461,36 @@ async fn change_password(
 	Ok(StatusCode::NO_CONTENT)
 }
 
-/// At startup: without an admin, a fresh one-time setup token is printed to the log.
+/// At startup: without an admin, enrolment waits for a token from `hato setup-token`. The token never goes to the log.
 pub async fn prepare_setup(state: &SharedState) -> sqlx::Result<()> {
-	let exists = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM admin")
-		.fetch_one(&state.db)
-		.await?
-		> 0;
-	if exists {
+	if admin_exists(&state.db).await? {
 		return Ok(());
 	}
 	let mut secret = vec![0u8; 20];
 	rand::fill(&mut secret[..]);
-	let token = crypto::random_token(18);
 	tracing::warn!(
-		"No admin yet. Open {}/setup and use this one-time setup token: {token}",
+		"No admin yet. Run `hato setup-token` for a one-time setup token, then open {}/setup",
 		state.config.public_url
 	);
-	*state.setup.lock().unwrap() = Some(PendingSetup {
-		token,
-		totp_secret: secret,
-	});
+	*state.setup.lock().unwrap() = Some(secret);
 	Ok(())
+}
+
+/// `hato setup-token`: a fresh token, valid for an hour. It replaces an earlier one; only its hash is stored.
+pub async fn issue_setup_token(db: &SqlitePool) -> anyhow::Result<String> {
+	anyhow::ensure!(
+		!admin_exists(db).await?,
+		"Hato is already set up; `hato reset-admin` removes the admin"
+	);
+	let token = crypto::random_token(18);
+	sqlx::query("INSERT INTO setup_token (id, token_hash, expires_at) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET token_hash = excluded.token_hash, expires_at = excluded.expires_at")
+		.bind(hash_token(&token))
+		.bind(now() + SETUP_TOKEN_SECS)
+		.execute(db)
+		.await?;
+	Ok(token)
+}
+
+async fn admin_exists(db: &SqlitePool) -> sqlx::Result<bool> {
+	Ok(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM admin").fetch_one(db).await? > 0)
 }

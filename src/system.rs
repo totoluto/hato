@@ -124,7 +124,7 @@ pub async fn install(options: InstallOptions) -> Result<()> {
 	wait_for_health().await?;
 
 	println!("\nHato runs on https://{domain}.");
-	println!("Open https://{domain}/setup with the setup token from: journalctl -u hato | grep 'setup token'");
+	println!("Get the one-time setup token with `sudo -u hato hato setup-token` and open https://{domain}/setup");
 	if !fs::read_to_string(ENV_FILE)?.contains("\nHATO_APNS_KEY_FILE=") {
 		println!("No Apple key yet: run `hato install` again with --apns-key, --apns-key-id and --apns-team-id.");
 	}

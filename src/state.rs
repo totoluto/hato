@@ -17,13 +17,8 @@ pub struct AppState {
 	pub alerts: Arc<Alerts>,
 	pub limits: Limits,
 	pub apns_status: Mutex<ApnsStatus>,
-	/// While no admin exists: the one-time setup token and the TOTP secret being enrolled.
-	pub setup: Mutex<Option<PendingSetup>>,
-}
-
-pub struct PendingSetup {
-	pub token: String,
-	pub totp_secret: Vec<u8>,
+	/// While no admin exists: the TOTP secret being enrolled.
+	pub setup: Mutex<Option<Vec<u8>>>,
 }
 
 /// The last outcome with Apple, for the overview. Kept in memory: it describes the running process.

@@ -65,13 +65,13 @@ sudo hato install --domain push.example.com \
 
 `hato install` creates the `hato` user, writes `/etc/hato/hato.env` with fresh keys, a hardened systemd unit and the Caddy site (Let's Encrypt included), and starts everything. Run it again any time: it keeps the keys and only updates what you pass.
 
-Open `https://push.example.com/setup` with the one-time token from `journalctl -u hato | grep 'setup token'`, choose a password and scan the authenticator QR code. Then register your first app under **Apps**.
+Run `sudo -u hato hato setup-token` and open `https://push.example.com/setup` with the one-time token it prints (valid for an hour), choose a password and scan the authenticator QR code. Then register your first app under **Apps**.
 
 | Task | Command |
 |---|---|
 | Update to the latest release | `sudo hato update` (checks the checksum, rolls back if Hato doesn't come up) |
 | Install a specific release | `sudo hato update v0.2.0` |
-| Lost password or authenticator | `sudo -u hato hato reset-admin && sudo systemctl restart hato` |
+| Lost password or authenticator | `sudo -u hato hato reset-admin && sudo systemctl restart hato`, then `sudo -u hato hato setup-token` |
 | Logs | `journalctl -u hato -f` |
 
 Back up `/etc/hato/hato.env` (its keys open every ticket) and `/var/lib/hato/hato.db`.
@@ -84,7 +84,7 @@ git clone https://github.com/totoluto/hato.git && cd hato
 cp sample.env .env            # set the public URL and generate the keys
 cp ~/Downloads/AuthKey_XXXXXXXXXX.p8 apns.p8
 docker compose -f compose.example.yaml up -d --build   # behind Traefik
-docker compose -f compose.example.yaml logs hato       # prints the one-time setup token
+docker compose -f compose.example.yaml exec hato /hato setup-token   # one-time token for /setup
 ```
 
 Every setting is explained in [sample.env](sample.env).

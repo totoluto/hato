@@ -146,7 +146,7 @@ impl Harness {
 
 	/// Runs setup and returns the TOTP secret and the code that setup used.
 	async fn set_up(&mut self, password: &str) -> (String, String) {
-		let token = self.state.setup.lock().unwrap().as_ref().unwrap().token.clone();
+		let token = hato::admin::auth::issue_setup_token(&self.state.db).await.unwrap();
 		let (status, totp, _) = self.call("POST", "/api/setup/totp", Some(json!({"token": token}))).await;
 		assert_eq!(status, StatusCode::OK);
 		let secret = totp["secret"].as_str().unwrap().to_string();
@@ -243,6 +243,30 @@ async fn setup_login_and_the_single_admin() {
 	assert_eq!(status, StatusCode::OK);
 	assert_eq!(sessions.as_array().unwrap().len(), 1, "logout removed the first session");
 	assert_eq!(sessions[0]["current"], true);
+}
+
+#[tokio::test]
+async fn setup_tokens_expire_and_stop_after_the_first_admin() {
+	let mut hato = Harness::new().await;
+	let token = hato::admin::auth::issue_setup_token(&hato.state.db).await.unwrap();
+	sqlx::query("UPDATE setup_token SET expires_at = 0")
+		.execute(&hato.state.db)
+		.await
+		.unwrap();
+	let (status, body, _) = hato.call("POST", "/api/setup/totp", Some(json!({"token": token}))).await;
+	assert_eq!(
+		(status, body["error"].as_str()),
+		(StatusCode::UNAUTHORIZED, Some("invalid_setup_token")),
+		"an expired token"
+	);
+
+	hato.set_up("correct horse battery").await;
+	let stored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM setup_token")
+		.fetch_one(&hato.state.db)
+		.await
+		.unwrap();
+	assert_eq!(stored, 0, "setup removes its token");
+	assert!(hato::admin::auth::issue_setup_token(&hato.state.db).await.is_err());
 }
 
 #[tokio::test]
