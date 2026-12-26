@@ -10,11 +10,16 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use sha2::{Digest, Sha256};
+use base64::{Engine, prelude::BASE64_STANDARD};
+use ed25519_dalek::{Signature, VerifyingKey};
 
 use crate::{config::ENV_FILE, crypto};
 
 const REPO: &str = "https://github.com/totoluto/hato";
+/// The public half of the key CI signs releases with (secret `HATO_RELEASE_KEY`).
+const RELEASE_KEY: &str = include_str!("../deploy/release-key.pem");
+/// An Ed25519 public key in PEM is this fixed DER header followed by the 32 key bytes.
+const ED25519_SPKI_HEADER: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
 const BIN: &str = "/usr/local/bin/hato";
 const CONFIG_DIR: &str = "/etc/hato";
 const APNS_KEY: &str = "/etc/hato/apns.p8";
@@ -244,12 +249,15 @@ pub async fn update(version: Option<String>) -> Result<()> {
 		.with_context(|| format!("downloading {asset}"))?
 		.bytes()
 		.await?;
-	let checksum = http.get(format!("{asset}.sha256")).send().await?.error_for_status()?.text().await?;
-	let expected = checksum.split_whitespace().next().unwrap_or_default();
-	ensure!(
-		hex(&Sha256::digest(&binary)) == expected,
-		"checksum mismatch: the download is broken or was tampered with"
-	);
+	let signature = http
+		.get(format!("{asset}.sig"))
+		.send()
+		.await?
+		.error_for_status()
+		.with_context(|| format!("downloading {asset}.sig"))?
+		.bytes()
+		.await?;
+	verify_release(RELEASE_KEY, &binary, &signature)?;
 
 	let old = format!("{BIN}.old");
 	fs::copy(BIN, &old).context("backing up the current binary")?;
@@ -337,8 +345,17 @@ fn which(program: &str) -> bool {
 	succeeds("sh", &["-c", &format!("command -v {program}")])
 }
 
-fn hex(bytes: &[u8]) -> String {
-	bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+/// Checks that CI signed `binary` with the release key: a raw Ed25519 signature, as `openssl pkeyutl -sign -rawin` writes it.
+fn verify_release(key_pem: &str, binary: &[u8], signature: &[u8]) -> Result<()> {
+	let der = BASE64_STANDARD.decode(key_pem.lines().filter(|line| !line.starts_with("-----")).collect::<String>())?;
+	let key: &[u8; 32] = der
+		.strip_prefix(&ED25519_SPKI_HEADER[..])
+		.and_then(|key| key.try_into().ok())
+		.context("the release key is not an Ed25519 public key")?;
+	let signature = Signature::from_slice(signature).context("the release signature is not 64 bytes")?;
+	VerifyingKey::from_bytes(key)?
+		.verify_strict(binary, &signature)
+		.context("signature mismatch: the download is broken or wasn't signed with Hato's release key")
 }
 
 #[cfg(test)]
@@ -390,5 +407,26 @@ mod tests {
 		assert!(format!("{err:#}").starts_with(&format!("reading {path}")), "{err:#}");
 		assert_eq!(fs::read(path).unwrap(), b"HATO_DATA_KEY=\xff", "no new keys over it");
 		fs::remove_file(path).unwrap();
+	}
+
+	#[test]
+	fn accepts_only_binaries_signed_with_the_release_key() {
+		use ed25519_dalek::{Signer, SigningKey};
+		let signing = SigningKey::from_bytes(&[7; 32]);
+		let der = [&ED25519_SPKI_HEADER[..], signing.verifying_key().as_bytes()].concat();
+		let pem = format!(
+			"-----BEGIN PUBLIC KEY-----\n{}\n-----END PUBLIC KEY-----\n",
+			BASE64_STANDARD.encode(der)
+		);
+		let signature = signing.sign(b"hato binary").to_bytes();
+
+		assert!(verify_release(&pem, b"hato binary", &signature).is_ok());
+		assert!(verify_release(&pem, b"hato binarx", &signature).is_err(), "changed binary");
+		assert!(verify_release(&pem, b"hato binary", &signature[..63]).is_err(), "short signature");
+		let other_key = verify_release(RELEASE_KEY, b"hato binary", &signature).unwrap_err();
+		assert!(
+			format!("{other_key:#}").starts_with("signature mismatch"),
+			"the shipped key parses: {other_key:#}"
+		);
 	}
 }

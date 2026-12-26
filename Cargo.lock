@@ -895,6 +895,7 @@ dependencies = [
  "axum",
  "axum-extra",
  "base64 0.23.1",
+ "ed25519-dalek",
  "jsonwebtoken",
  "mime_guess",
  "p256",

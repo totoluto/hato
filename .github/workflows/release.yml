@@ -36,6 +36,7 @@ jobs:
       - name: Name the binary after its architecture
         run: |
           cp target/release/hato hato-${{ matrix.arch }}-linux
+          # Only for `hato update` of v0.1.0, which checks this instead of the signature.
           sha256sum hato-${{ matrix.arch }}-linux > hato-${{ matrix.arch }}-linux.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -48,9 +49,22 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           merge-multiple: true
+      # hato update, the README and cloud-init check these against deploy/release-key.pem.
+      - name: Sign the binaries
+        env:
+          HATO_RELEASE_KEY: ${{ secrets.HATO_RELEASE_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$HATO_RELEASE_KEY" > "$RUNNER_TEMP/release.pem"
+          for binary in hato-*-linux; do
+            openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/release.pem" -in "$binary" -out "$binary.sig"
+            openssl pkeyutl -verify -rawin -pubin -inkey deploy/release-key.pem -in "$binary" -sigfile "$binary.sig"
+          done
+          rm "$RUNNER_TEMP/release.pem"
       - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes hato-*-linux*
         env:
           GH_TOKEN: ${{ github.token }}

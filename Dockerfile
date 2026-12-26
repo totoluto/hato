@@ -14,6 +14,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src src
 COPY migrations migrations
+COPY deploy/release-key.pem deploy/release-key.pem
 COPY --from=web /web/dist web/dist
 RUN cargo build --release --locked && mkdir /data
 

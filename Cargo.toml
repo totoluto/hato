@@ -13,6 +13,8 @@ argon2 = "0.6"
 axum = "0.8"
 axum-extra = { version = "0.12", features = ["cookie"] }
 base64 = "0.23"
+# Checks release signatures in `hato update`; already in the tree through jsonwebtoken.
+ed25519-dalek = { version = "3", default-features = false }
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto", "use_pem"] }
 mime_guess = "2"
 qrcode = { version = "0.15", default-features = false }

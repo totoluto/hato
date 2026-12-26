@@ -58,7 +58,8 @@ You need a small Debian or Ubuntu server with systemd, a DNS record for Hato poi
 ```bash
 sudo apt install caddy
 A=hato-$(uname -m)-linux; U=https://github.com/totoluto/hato/releases/latest/download/$A
-curl -fsSLO $U && curl -fsSLO $U.sha256 && sha256sum -c $A.sha256 && sudo install -m 755 $A /usr/local/bin/hato
+printf '%s\n' -----BEGIN\ PUBLIC\ KEY----- MCowBQYDK2VwAyEA31rSSS2b/e/V5LU+X/phcz1GundRnd2R9iBfFwqMy3c= -----END\ PUBLIC\ KEY----- > hato-release.pem
+curl -fsSLO $U && curl -fsSLO $U.sig && openssl pkeyutl -verify -rawin -pubin -inkey hato-release.pem -in $A -sigfile $A.sig && sudo install -m 755 $A /usr/local/bin/hato
 sudo hato install --domain push.example.com \
   --apns-key AuthKey_XXXXXXXXXX.p8 --apns-key-id XXXXXXXXXX --apns-team-id YYYYYYYYYY
 ```
@@ -69,7 +70,7 @@ Run `sudo -u hato hato setup-token` and open `https://push.example.com/setup` wi
 
 | Task | Command |
 |---|---|
-| Update to the latest release | `sudo hato update` (checks the checksum, rolls back if Hato doesn't come up) |
+| Update to the latest release | `sudo hato update` (checks the release signature, rolls back if Hato doesn't come up) |
 | Install a specific release | `sudo hato update v0.2.0` |
 | Lost password or authenticator | `sudo -u hato hato reset-admin && sudo systemctl restart hato`, then `sudo -u hato hato setup-token` |
 | Logs | `journalctl -u hato -f` |
